@@ -1,11 +1,11 @@
 """
-Tests for camoufox.rest, the REST API around a shared browser.
+Tests for camoufox_rest.rest, the REST API around a shared browser.
 
 The browser is a fake, so these exercise the HTTP layer, input validation and
 the cleanup paths without downloading or launching Camoufox.
 
 Run with:
-    cd python && python -m pytest tests/test_rest.py -v
+    python -m pytest tests/test_rest.py -v
 """
 
 import asyncio
@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 import pytest
 from click.testing import CliRunner
 
-from camoufox import rest
+from camoufox_rest import cli, rest
 
 PUBLIC_URL = "http://93.184.215.14/"
 DEFAULT_TOKEN = "rest-test-token"
@@ -36,7 +36,7 @@ def wire_request(service, headers, method="POST", body=b""):
         return connection.recv(65536).split(b"\r\n", 1)[0]
 
 
-def test_default_public_mode_launches_with_required_prefs_and_a_context_gateway(context_options):
+def test_default_public_mode_launches_with_required_prefs_and_a_browser_gateway(context_options):
     service, launcher = make_service()
     with service:
         _, job = request(service, "POST", "/jobs", {"url": PUBLIC_URL, "operation": "content"})
@@ -47,15 +47,49 @@ def test_default_public_mode_launches_with_required_prefs_and_a_context_gateway(
         assert launcher.prefs["network.dns.disablePrefetch"] is True
         assert launcher.prefs["network.http.speculative-parallel-limit"] == 0
         assert launcher.prefs["network.prefetch-next"] is False
-        proxy = context_options[0]["_transport_proxy"]
-        assert proxy["server"].startswith("socks5://127.0.0.1:")
-        assert proxy.get("bypass", "") == ""
-        assert "webrtc_ip" not in context_options[0]
+        assert launcher.proxy == {"server": launcher.proxy["server"]}
+        assert launcher.proxy["server"].startswith("socks5://127.0.0.1:")
+        # Without a context proxy, NewContext keeps the unproxied identity and looks up no exit IP.
+        assert context_options == [{}]
     assert launcher.closed
 
 
+def test_the_browser_gateway_outlives_jobs_and_closes_after_the_browser(context_options):
+    async def connect(gateway):
+        reader, writer = await asyncio.open_connection(gateway.hostname, gateway.port)
+        try:
+            writer.write(b"\x05\x01\x00")
+            await writer.drain()
+            return await reader.readexactly(2)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    browser = FakeBrowser()
+    service, launcher = make_service(browser)
+    with service:
+        gateway = urlsplit(launcher.proxy["server"])
+        for _ in range(2):
+            _, job = request(service, "POST", "/jobs", {"url": PUBLIC_URL, "operation": "content"})
+            assert wait_finished(service, job["id"])["status"] == "succeeded"
+            assert service.call(connect(gateway)) == b"\x05\x00"
+    assert launcher.gateway_open_at_close is True
+    assert context_options == [{}, {}]
+    with pytest.raises(OSError):
+        asyncio.run(connect(gateway))
+
+
+def test_private_mode_launches_without_a_gateway(context_options):
+    service, launcher = make_service(allow_private_networks=True)
+    with service:
+        _, job = request(service, "POST", "/jobs", {"url": PUBLIC_URL, "operation": "content"})
+        assert wait_finished(service, job["id"])["status"] == "succeeded"
+    assert launcher.kwargs == {}
+    assert context_options == [{}]
+
+
 def test_public_mode_rejects_unsupported_custom_launchers():
-    with pytest.raises(TypeError, match="firefox_user_prefs"):
+    with pytest.raises(TypeError, match="firefox_user_prefs|proxy"):
         with rest.RestService(lambda: FakeLauncher(FakeBrowser()), port=0, token=DEFAULT_TOKEN):
             pytest.fail("a launcher unable to enforce preferences was accepted")
 
@@ -263,17 +297,15 @@ def test_service_limits_must_be_positive_and_finite(option, value):
 
 
 def test_cli_defaults_to_public_only_and_forwards_limits(monkeypatch):
-    from camoufox.__main__ import cli
-
     monkeypatch.setenv(rest.TOKEN_ENV_VAR, DEFAULT_TOKEN)
     received = {}
     monkeypatch.setattr(rest, "serve", lambda *args, **kw: received.update(kw))
-    result = CliRunner().invoke(cli, ["rest", "--port", "0"])
+    result = CliRunner().invoke(cli.main, ["--port", "0"])
     assert result.exit_code == 0, result.output
     assert received["allow_private_networks"] is False
     result = CliRunner().invoke(
-        cli, [
-            "rest", "--allow-private-networks", "--max-result-bytes", "512",
+        cli.main, [
+            "--allow-private-networks", "--max-result-bytes", "512",
             "--max-requests", "3", "--trusted-authority", "127.0.0.1:8000",
         ]
     )
@@ -397,6 +429,10 @@ class FakeLauncher:
         self.browser = browser
         self.fail = fail
         self.closed = False
+        self.kwargs = {}
+        self.prefs = {}
+        self.proxy = None
+        self.gateway_open_at_close = None
 
     async def __aenter__(self):
         if self.fail:
@@ -404,6 +440,15 @@ class FakeLauncher:
         return self.browser
 
     async def __aexit__(self, *_exc):
+        if self.proxy:
+            gateway = urlsplit(self.proxy["server"])
+            try:
+                _, writer = await asyncio.open_connection(gateway.hostname, gateway.port)
+            except OSError:
+                self.gateway_open_at_close = False
+            else:
+                writer.close()
+                self.gateway_open_at_close = True
         self.closed = True
 
 
@@ -438,7 +483,9 @@ def make_service(browser=None, **options):
     options.setdefault("port", 0)
     options.setdefault("token", DEFAULT_TOKEN)
     def launch(**kwargs):
+        launcher.kwargs = kwargs
         launcher.prefs = kwargs.get("firefox_user_prefs", {})
+        launcher.proxy = kwargs.get("proxy")
         return launcher
     return rest.RestService(launch, **options), launcher
 
@@ -934,9 +981,9 @@ def test_per_job_proxy_is_rejected_in_public_mode():
     ("websocket", "ws://127.0.0.1/socket"),
     ("websocket", "wss://[::ffff:127.0.0.1]/socket"),
 ])
-def test_private_page_requests_use_the_context_gateway(kind, target, context_options):
+def test_private_page_requests_through_the_browser_gateway_are_refused(kind, target):
     async def page_request(_context, _url):
-        proxy = urlsplit(context_options[-1]["_transport_proxy"]["server"])
+        proxy = urlsplit(launcher.proxy["server"])
         destination = urlsplit(target)
         reader, writer = await asyncio.open_connection(proxy.hostname, proxy.port)
         try:
@@ -1001,6 +1048,48 @@ def test_serve_enforces_security_prefs_over_operator_prefs(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("launch_options, geoip", [
+    ({}, False), ({"geoip": None}, False), ({"geoip": True}, True), ({"geoip": "203.0.113.7"}, "203.0.113.7"),
+])
+def test_serve_routes_the_browser_through_the_gateway_without_an_implicit_exit_lookup(
+    launch_options, geoip, monkeypatch,
+):
+    received = {}
+
+    class Stop(Exception):
+        pass
+
+    def camoufox(**options):
+        received.update(options)
+        raise Stop()
+
+    monkeypatch.setenv(rest.TOKEN_ENV_VAR, DEFAULT_TOKEN)
+    monkeypatch.setattr(rest.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(rest, "AsyncCamoufox", camoufox)
+    with pytest.raises(Stop):
+        rest.serve(port=0, launch_options=launch_options)
+    assert received["proxy"]["server"].startswith("socks5://127.0.0.1:")
+    assert received["geoip"] == geoip
+
+
+def test_serve_with_private_networks_launches_without_a_proxy(monkeypatch):
+    received = {}
+
+    class Stop(Exception):
+        pass
+
+    def camoufox(**options):
+        received.update(options)
+        raise Stop()
+
+    monkeypatch.setenv(rest.TOKEN_ENV_VAR, DEFAULT_TOKEN)
+    monkeypatch.setattr(rest.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(rest, "AsyncCamoufox", camoufox)
+    with pytest.raises(Stop):
+        rest.serve(port=0, allow_private_networks=True)
+    assert "proxy" not in received and "geoip" not in received
+
+
 def test_unknown_jobs_and_paths_are_404():
     service, _ = make_service()
     with service:
@@ -1056,6 +1145,21 @@ def test_a_launch_failure_is_raised_and_nothing_is_left_listening():
         service.__enter__()
     with pytest.raises(OSError):
         service._httpd.socket.getsockname()
+
+
+def test_a_public_mode_launch_failure_closes_the_gateway():
+    launcher = FakeLauncher(FakeBrowser(), fail=True)
+
+    def launch(**kwargs):
+        launcher.proxy = kwargs["proxy"]
+        return launcher
+
+    service = rest.RestService(launch, port=0, token=DEFAULT_TOKEN)
+    with pytest.raises(RuntimeError, match="launch failed"):
+        service.__enter__()
+    gateway = urlsplit(launcher.proxy["server"])
+    with pytest.raises(OSError):
+        socket.create_connection((gateway.hostname, gateway.port), timeout=1).close()
 
 
 def test_token_is_required_when_configured():

@@ -29,10 +29,10 @@ from pathlib import Path
 from typing import Any, AsyncContextManager, Callable, Dict, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
+from camoufox.async_api import AsyncCamoufox, AsyncNewContext
 from playwright.async_api import Browser, BrowserContext
 
 from ._rest_proxy import InvalidDestination, PublicGateway, resolve_public
-from .async_api import AsyncCamoufox, AsyncNewContext
 
 OPERATIONS = ('content', 'screenshot')
 WAIT_UNTIL = ('commit', 'domcontentloaded', 'load', 'networkidle')
@@ -48,6 +48,8 @@ MAX_ERROR_BYTES = 1024
 MAX_REQUESTS = 16
 REQUEST_TIMEOUT = 10.0
 PROXY_SCHEMES = ('http', 'https', 'socks5')
+# Tunnels the shared public-only gateway holds open for each concurrent job.
+GATEWAY_CONNECTIONS_PER_JOB = 32
 # REST-only: close non-TCP transports and Firefox's built-in loopback proxy exemption.
 PUBLIC_ONLY_PREFS = {
     'media.peerconnection.enabled': False,
@@ -533,15 +535,11 @@ class JobRunner:
         # The context is created outside the timeout so a timeout can never
         # orphan a context that was still being created.
         options = {name: job.params[name] for name in ('os', 'timezone_id', 'geolocation', 'proxy')}
-        async with AsyncExitStack() as stack:
-            if not self._allow_private_networks:
-                gateway = await stack.enter_async_context(PublicGateway())
-                options['_transport_proxy'] = {'server': f'socks5://127.0.0.1:{gateway.port}'}
-            context = await AsyncNewContext(self._browser, **{name: value for name, value in options.items() if value})
-            try:
-                return await asyncio.wait_for(self._operate(context, job.params), job.params['timeout'])
-            finally:
-                await context.close()
+        context = await AsyncNewContext(self._browser, **{name: value for name, value in options.items() if value})
+        try:
+            return await asyncio.wait_for(self._operate(context, job.params), job.params['timeout'])
+        finally:
+            await context.close()
 
     async def _operate(self, context: BrowserContext, params: Dict[str, Any]) -> Dict[str, Any]:
         page = await context.new_page()
@@ -686,9 +684,10 @@ class RestService:
     exiting stops accepting requests, cancels unfinished jobs and closes the
     browser.
 
-    In public-only mode, `launcher` must accept `firefox_user_prefs` and forward
-    them unchanged to a fresh AsyncCamoufox browser. It must not supply a
-    persistent context, an existing browser, or a launch-level proxy.
+    In public-only mode, `launcher` must accept `firefox_user_prefs` and `proxy`
+    and forward them unchanged to a fresh AsyncCamoufox browser, with `proxy` as
+    its launch-level proxy. It must not supply a persistent context or an
+    existing browser.
     """
 
     def __init__(
@@ -744,7 +743,7 @@ class RestService:
         )
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._loop_thread: Optional[threading.Thread] = None
-        self._browser_cm: Optional[AsyncContextManager[Browser]] = None
+        self._resources = AsyncExitStack()
         self._httpd: Optional['_HTTPServer'] = None
         self._http_thread: Optional[threading.Thread] = None
         self.jobs: Optional[JobRunner] = None
@@ -794,10 +793,18 @@ class RestService:
             self._loop.close()
 
     async def _open(self) -> JobRunner:
-        # Custom public-only launchers must forward these prefs to a fresh Camoufox.
-        prefs = {} if self._runner_options['allow_private_networks'] else PUBLIC_ONLY_PREFS
-        self._browser_cm = self._launcher(**({'firefox_user_prefs': dict(prefs)} if prefs else {}))
-        browser = await self._browser_cm.__aenter__()
+        required: Dict[str, Any] = {}
+        if not self._runner_options['allow_private_networks']:
+            # One gateway carries all of the browser's traffic, so every context keeps the
+            # identity it would have without a proxy: none triggers an exit-IP lookup.
+            gateway = await self._resources.enter_async_context(PublicGateway(
+                max_connections=GATEWAY_CONNECTIONS_PER_JOB * self._runner_options['concurrency']
+            ))
+            required = {
+                'firefox_user_prefs': dict(PUBLIC_ONLY_PREFS),
+                'proxy': {'server': f'socks5://127.0.0.1:{gateway.port}'},
+            }
+        browser = await self._resources.enter_async_context(self._launcher(**required))
         return JobRunner(browser, **self._runner_options)
 
     async def _close(self) -> None:
@@ -805,8 +812,8 @@ class RestService:
             if self.jobs is not None:
                 await self.jobs.close()
         finally:
-            if self._browser_cm is not None:
-                await self._browser_cm.__aexit__(None, None, None)
+            # Closes the browser before the gateway it connects through.
+            await self._resources.aclose()
 
 
 class _HTTPServer(ThreadingHTTPServer):
@@ -1031,7 +1038,12 @@ def serve(
 
     def launcher(**required: Any) -> AsyncContextManager[Browser]:
         prefs = {**(options.get('firefox_user_prefs') or {}), **required.get('firefox_user_prefs', {})}
-        return AsyncCamoufox(**{**options, 'firefox_user_prefs': prefs})
+        launch = {**options, 'firefox_user_prefs': prefs}
+        if 'proxy' in required:
+            # The gateway exits from this host, as an unproxied browser does, so a launch
+            # proxy must not look up an exit IP unless the operator chose geoip.
+            launch.update(proxy=required['proxy'], geoip=options.get('geoip') or False)
+        return AsyncCamoufox(**launch)
 
     with RestService(
         launcher,

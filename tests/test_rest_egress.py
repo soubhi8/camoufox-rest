@@ -1,28 +1,24 @@
+"""
+End to end: a job context on a real Camoufox behind PublicGateway reaches no private address.
+
+Needs a Camoufox browser (`python -m camoufox fetch`); run with
+`python -m pytest -m integration`.
+"""
+
 import asyncio
-import importlib.util
-import os
 import socket
-from pathlib import Path
 
-from playwright.async_api import Error, async_playwright
+import pytest
+from camoufox.async_api import AsyncCamoufox, AsyncNewContext
+from playwright.async_api import Error
 
+from camoufox_rest import _rest_proxy as gateway_module
+from camoufox_rest.rest import PUBLIC_ONLY_PREFS
 
-def _gateway_module():
-    source = (
-        Path(os.environ["CAMOUFOX_REPO_ROOT"])
-        / "python"
-        / "src"
-        / "camoufox"
-        / "_rest_proxy.py"
-    )
-    spec = importlib.util.spec_from_file_location("camoufox_rest_proxy", source)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 async def test_rest_gateway_blocks_browser_private_egress(monkeypatch):
-    gateway_module = _gateway_module()
     private_connections = []
     requested_hosts = []
 
@@ -93,42 +89,37 @@ async def test_rest_gateway_blocks_browser_private_egress(monkeypatch):
 
     try:
         async with gateway_module.PublicGateway(timeout=3) as gateway:
-            async with async_playwright() as playwright:
-                browser = await playwright.firefox.launch(
-                    executable_path=os.environ["CAMOUFOX_EXECUTABLE_PATH"],
-                    proxy={"server": f"socks5://127.0.0.1:{gateway.port}"},
-                    firefox_user_prefs={
-                        "network.proxy.allow_hijacking_localhost": True,
-                        "network.proxy.no_proxies_on": "",
-                        "network.proxy.socks_remote_dns": True,
-                    },
-                )
-                try:
-                    page = await browser.new_page()
-                    base_url = f"http://gateway.test:{origin_port}"
-                    await page.goto(base_url)
-                    assert await page.title() == "Public control"
+            async with AsyncCamoufox(
+                headless=True,
+                geoip=False,
+                proxy={"server": f"socks5://127.0.0.1:{gateway.port}"},
+                firefox_user_prefs=dict(PUBLIC_ONLY_PREFS),
+            ) as browser:
+                # A job's context, as the service makes it: no proxy of its own.
+                context = await AsyncNewContext(browser)
+                page = await context.new_page()
+                base_url = f"http://gateway.test:{origin_port}"
+                await page.goto(base_url)
+                assert await page.title() == "Public control"
 
-                    for path in ("/redirect", "/subresource", "/websocket"):
-                        before = len(requested_hosts)
-                        try:
-                            await page.goto(base_url + path)
-                        except Error:
-                            pass
-                        if path == "/subresource":
-                            await page.wait_for_function(
-                                "document.querySelector('img').complete"
-                            )
-                        elif path == "/websocket":
-                            await page.wait_for_function(
-                                "window.wsResult !== undefined", timeout=5000
-                            )
-                            assert await page.evaluate("window.wsResult") == "error"
-                        assert "127.0.0.1" in requested_hosts[before:]
-                        await asyncio.sleep(0.1)
-                        assert not private_connections
-                finally:
-                    await browser.close()
+                for path in ("/redirect", "/subresource", "/websocket"):
+                    before = len(requested_hosts)
+                    try:
+                        await page.goto(base_url + path)
+                    except Error:
+                        pass
+                    if path == "/subresource":
+                        await page.wait_for_function(
+                            "document.querySelector('img').complete"
+                        )
+                    elif path == "/websocket":
+                        await page.wait_for_function(
+                            "window.wsResult !== undefined", timeout=5000
+                        )
+                        assert await page.evaluate("window.wsResult") == "error"
+                    assert "127.0.0.1" in requested_hosts[before:]
+                    await asyncio.sleep(0.1)
+                    assert not private_connections
     finally:
         origin_server.close()
         private_server.close()

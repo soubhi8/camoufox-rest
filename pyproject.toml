@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "camoufox-rest"
+version = "0.1.0"
+description = "A REST service that runs page jobs on one shared Camoufox browser"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "camoufox>=0.5.11",
+    "click>=8.1",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+]
+
+[project.scripts]
+camoufox-rest = "camoufox_rest.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/camoufox_rest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs a real Camoufox browser (python -m camoufox fetch)",
+]
