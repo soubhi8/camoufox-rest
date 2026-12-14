@@ -8,12 +8,12 @@
 
 Clients submit a job (a URL and an operation), poll its status and fetch its
 result. Every job runs in its own browser context with its own
-[Camoufox](https://pypi.org/project/camoufox/) fingerprint, so jobs share no
+[Camoucat](https://pypi.org/project/camoucat/) fingerprint, so jobs share no
 cookies or storage, and the context is closed whether the job succeeds, fails,
 times out or is cancelled by shutdown. Launch options and page scripts are not
 reachable over HTTP.
 
-The service uses only the public API of the published `camoufox` package.
+The service uses only the public API of the published `camoucat` package.
 
 ## Install
 
@@ -21,10 +21,10 @@ Python 3.11 or newer:
 
 ```bash
 pip install "camoufox-rest @ git+https://github.com/soubhi8/camoufox-rest"
-python -m camoufox fetch
+python -m camoucat fetch
 ```
 
-`python -m camoufox fetch` downloads the browser build the installed `camoufox`
+`python -m camoucat fetch` downloads the browser build the installed `camoucat`
 is paired with. Without it, the first launch downloads it. On Linux, Firefox
 needs its system libraries; `sudo playwright install-deps firefox` installs them.
 
@@ -155,7 +155,7 @@ cannot accept them fails at startup:
 
 ```python
 import os
-from camoufox.async_api import AsyncCamoufox
+from camoucat.async_api import AsyncCamoufox
 from camoufox_rest import RestService
 
 def launcher(*, firefox_user_prefs, proxy):
@@ -185,7 +185,7 @@ Arguments after the image name are passed to `camoufox-rest`. For a different
 published port, configure that advertised authority instead, for example
 `-p 127.0.0.1:9000:8000` with `--trusted-authority 127.0.0.1:9000`.
 
-With Compose, which publishes `127.0.0.1:8000`:
+With Compose, which publishes port 8000 on all host interfaces:
 
 ```bash
 export CAMOUFOX_REST_TOKEN=$(openssl rand -hex 16)
@@ -273,6 +273,6 @@ uv run pytest
 egress test needs a real browser:
 
 ```bash
-uv run python -m camoufox fetch
+uv run python -m camoucat fetch
 uv run pytest -m integration
 ```

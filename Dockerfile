@@ -21,7 +21,7 @@ ENV UV_PROJECT_ENVIRONMENT=/home/camoufox/venv \
     UV_COMPILE_BYTECODE=1 \
     PATH=/home/camoufox/venv/bin:$PATH
 
-# The environment belongs to the user that runs the browser, so `camoufox fetch`
+# The environment belongs to the user that runs the browser, so `camoucat fetch`
 # can store fpgen's model inside it.
 RUN useradd --create-home camoufox && install -d -o camoufox -g camoufox /src
 USER camoufox
@@ -38,8 +38,8 @@ USER camoufox
 
 # Fetch the browser at build time, so a container starts without a download.
 # Check the install as well, or a failed download would leave no browser.
-RUN python -m camoufox fetch \
-    && python -c "from camoufox.pkgman import installed_verstr; print(installed_verstr())"
+RUN python -m camoucat fetch \
+    && python -c "from camoucat.pkgman import installed_verstr; print(installed_verstr())"
 
 COPY --chown=camoufox README.md ./
 COPY --chown=camoufox src src

@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, AsyncContextManager, Callable, Dict, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
-from camoufox.async_api import AsyncCamoufox, AsyncNewContext
+from camoucat.async_api import AsyncCamoufox, AsyncNewContext
 from playwright.async_api import Browser, BrowserContext
 
 from ._rest_proxy import InvalidDestination, PublicGateway, resolve_public
