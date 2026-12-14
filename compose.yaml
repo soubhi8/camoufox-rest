@@ -1,0 +1,13 @@
+services:
+  camoufox-rest:
+    build:
+      context: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"     # reachable only from this host
+    shm_size: 1gb                 # Firefox uses /dev/shm; Docker's default 64 MB can crash pages
+    mem_limit: 3g
+    environment:
+      CAMOUFOX_REST_TOKEN: ${CAMOUFOX_REST_TOKEN:?Set CAMOUFOX_REST_TOKEN before starting}
+    # Every Host the service is reached by; add one per published address.
+    command: ["--trusted-authority", "127.0.0.1:8000"]

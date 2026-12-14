@@ -1,0 +1,7 @@
+# Only the package, its metadata and the lockfile go into the image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__

@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from camoufox import _rest_proxy
+from camoufox_rest import _rest_proxy
 
 
 async def connect(gateway, host, port=80, command=1):
