@@ -82,23 +82,11 @@ wheels = [
 ]
 
 [[package]]
-name = "camoufox"
-version = "0.5.11"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "camoucat" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/20/0f/19fa1bba4166e2298d816fb6a5a4f6d71b0f13cf808f3fe0b5fef835e394/camoufox-0.5.11.tar.gz", hash = "sha256:e041e9fd9528a03523ed1a51f63920e9abed0ab3e9241b734567d98de9e93449", size = 2779, upload-time = "2026-12-13T16:36:20.956Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/5b/9c031fe81a72459f92eaab1c00d05c6b398800846ddd33e33f1539caa828/camoufox-0.5.11-py3-none-any.whl", hash = "sha256:a356386322c81da979c6fb1981f1f12c6d12637de3dce9372045216acaee919a", size = 4482, upload-time = "2026-12-13T16:36:20.018Z" },
-]
-
-[[package]]
 name = "camoufox-rest"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "camoufox" },
+    { name = "camoucat" },
     { name = "click" },
 ]
 
@@ -110,7 +98,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "camoufox", specifier = ">=0.5.11" },
+    { name = "camoucat", specifier = ">=0.5.11" },
     { name = "click", specifier = ">=8.1" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.23" },

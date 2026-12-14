@@ -9,7 +9,7 @@ description = "A REST service that runs page jobs on one shared Camoufox browser
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "camoufox>=0.5.11",
+    "camoucat>=0.5.11",
     "click>=8.1",
 ]
 
@@ -30,5 +30,5 @@ testpaths = ["tests"]
 addopts = "-m 'not integration'"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "integration: needs a real Camoufox browser (python -m camoufox fetch)",
+    "integration: needs a real Camoufox browser (python -m camoucat fetch)",
 ]

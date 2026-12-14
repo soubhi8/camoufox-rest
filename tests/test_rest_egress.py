@@ -1,7 +1,7 @@
 """
 End to end: a job context on a real Camoufox behind PublicGateway reaches no private address.
 
-Needs a Camoufox browser (`python -m camoufox fetch`); run with
+Needs a Camoufox browser (`python -m camoucat fetch`); run with
 `python -m pytest -m integration`.
 """
 
@@ -9,7 +9,7 @@ import asyncio
 import socket
 
 import pytest
-from camoufox.async_api import AsyncCamoufox, AsyncNewContext
+from camoucat.async_api import AsyncCamoufox, AsyncNewContext
 from playwright.async_api import Error
 
 from camoufox_rest import _rest_proxy as gateway_module
