@@ -137,10 +137,11 @@ finishes immediately, so use the job-level `wait_for` when controls load
 later. Clicks can navigate or submit forms. This operates on the current page,
 not separate tabs, and does not collect comments discarded by virtualization.
 
-#### Typing
+#### Typing and other form controls
 
-Besides `click`, an action can enter text, so a job can fill in a search box
-or a form before reading the result. Every action targets the first visible
+Besides `click`, an action can enter text, choose dropdown options and tick
+boxes, so a job can fill in a search box or a form before reading the result.
+File uploads are not supported. Every action targets the first visible
 element matching its `selector`, waits for it to be ready, and runs once, in
 order:
 
@@ -149,6 +150,9 @@ order:
 | `fill` | `text` (0-4096 characters), optional `sensitive` | Replaces the field's value in one step; `""` clears it |
 | `type` | `text` (0-4096 characters), optional `delay` (0-1000 ms), optional `sensitive` | Focuses the field and types each character as key events, after any existing value |
 | `press` | `key`, such as `Enter`, `Tab`, `ArrowDown` or `Control+A` | Presses the key in the focused field |
+| `select` | `options`, 1-100 strings, each matched by value or label | Chooses them in a `<select>`; more than one only for `<select multiple>` |
+| `check` | none | Ticks a checkbox or chooses a radio button; does nothing if it already is |
+| `uncheck` | none | Clears a checkbox; does nothing if it already is clear |
 
 Use `fill` for plain inputs; use `type` when the page reacts to keystrokes,
 such as autocomplete. `sensitive: true` leaves `text` out of the job's status,

@@ -752,6 +752,14 @@ def test_invalid_click_actions_are_rejected(actions):
     [{"type": "press", "selector": "#q", "key": "Enter", "sensitive": True}],
     [{"type": "click", "selector": "button", "text": "x"}],
     [{"type": "hover", "selector": "button"}],
+    [{"type": "select", "selector": "#country"}],
+    [{"type": "select", "selector": "#country", "options": []}],
+    [{"type": "select", "selector": "#country", "options": "NL"}],
+    [{"type": "select", "selector": "#country", "options": [1]}],
+    [{"type": "select", "selector": "#country", "options": ["NL"], "text": "NL"}],
+    [{"type": "check", "selector": "#terms", "text": "x"}],
+    [{"type": "uncheck", "selector": "#news", "repeat": "once"}],
+    [{"type": "fill", "selector": "#q", "text": "x", "options": ["a"]}],
 ])
 def test_invalid_input_actions_are_rejected(actions):
     with pytest.raises(rest.InvalidJob):
@@ -782,6 +790,15 @@ def test_input_actions_run_in_order_and_sensitive_text_stays_private(monkeypatch
         async def press(self, key):
             events.append(("press", self.selector, key))
 
+        async def select_option(self, options):
+            events.append(("select", self.selector, options))
+
+        async def check(self):
+            events.append(("check", self.selector))
+
+        async def uncheck(self):
+            events.append(("uncheck", self.selector))
+
         async def element_handle(self):
             return Control()
 
@@ -793,6 +810,10 @@ def test_input_actions_run_in_order_and_sensitive_text_stays_private(monkeypatch
         {"type": "fill", "selector": "#note", "text": ""},
         {"type": "press", "selector": "#password", "key": "Tab"},
         {"type": "type", "selector": "#search", "text": "camoufox"},
+        {"type": "select", "selector": "#country", "options": ["NL"]},
+        {"type": "select", "selector": "#tags", "options": ["a", "Label B"]},
+        {"type": "check", "selector": "#terms"},
+        {"type": "uncheck", "selector": "#newsletter"},
         {"type": "click", "selector": "button[type=submit]"},
     ]
     with service:
@@ -808,6 +829,10 @@ def test_input_actions_run_in_order_and_sensitive_text_stays_private(monkeypatch
         ("fill", "#note", ""),
         ("press", "#password", "Tab"),
         ("type", "#search", "camoufox", 0),
+        ("select", "#country", ["NL"]),
+        ("select", "#tags", ["a", "Label B"]),
+        ("check", "#terms"),
+        ("uncheck", "#newsletter"),
         "click",
     ]
     for described in (job, finished):

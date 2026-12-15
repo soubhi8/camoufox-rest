@@ -45,12 +45,16 @@ MAX_CLICKS = 1000
 MAX_TEXT_LENGTH = 4096
 MAX_KEY_LENGTH = 64
 MAX_TYPE_DELAY_MS = 1000
-ACTION_TYPES = ('click', 'fill', 'type', 'press')
+MAX_OPTIONS = 100
+ACTION_TYPES = ('click', 'fill', 'type', 'press', 'select', 'check', 'uncheck')
 # The fields each input action needs and allows, besides type and selector.
 INPUT_ACTION_FIELDS = {
     'fill': ({'text'}, {'text', 'sensitive'}),
     'type': ({'text'}, {'text', 'delay', 'sensitive'}),
     'press': ({'key'}, {'key'}),
+    'select': ({'options'}, {'options'}),
+    'check': (set(), set()),
+    'uncheck': (set(), set()),
 }
 NULLABLE_JOB_FIELDS = ('selector', 'wait_for', 'actions', 'os', 'timezone_id', 'geolocation', 'proxy')
 MAX_RESULT_BYTES = 4 * 1024 * 1024
@@ -185,7 +189,8 @@ def job_schema(max_timeout: float) -> Dict[str, Any]:
                 'type': 'array', 'minItems': 1, 'maxItems': MAX_ACTIONS,
                 'description': (
                     'Actions run in order after navigation and before extracting the result: `click` a '
-                    'control, `fill` a field with `text`, `type` `text` key by key, or `press` a `key`. '
+                    'control, `fill` a field with `text`, `type` `text` key by key, `press` a `key`, '
+                    '`select` `options` in a dropdown, or `check` / `uncheck` a checkbox or radio button. '
                     'Repeated click actions are rescanned together until no visible controls remain.'
                 ),
                 'items': {
@@ -215,6 +220,15 @@ def job_schema(max_timeout: float) -> Dict[str, Any]:
                                 'or `Control+A`, pressed in the focused field.'
                             ),
                             'example': 'Enter',
+                        },
+                        'options': {
+                            'type': 'array', 'minItems': 1, 'maxItems': MAX_OPTIONS,
+                            'description': (
+                                'Required for `select`: the options to choose, each matched by its value or its '
+                                'label. More than one only for a `<select multiple>`; they replace the selection.'
+                            ),
+                            'items': {'type': 'string', 'minLength': 0, 'maxLength': MAX_SELECTOR_LENGTH},
+                            'example': ['NL'],
                         },
                         'sensitive': {
                             'type': 'boolean',
@@ -617,8 +631,14 @@ class JobRunner:
                         await field.fill(action['text'])
                     elif action['type'] == 'type':
                         await field.press_sequentially(action['text'], delay=action.get('delay', 0))
-                    else:
+                    elif action['type'] == 'press':
                         await field.press(action['key'])
+                    elif action['type'] == 'select':
+                        await field.select_option(action['options'])
+                    elif action['type'] == 'check':
+                        await field.check()
+                    else:
+                        await field.uncheck()
                     counts[index] += 1
                     clicked = True
                     continue
