@@ -83,7 +83,7 @@ curl -s --oauth2-bearer "$CAMOUFOX_REST_TOKEN" \
 
 Jobs support `content` (HTML or rendered text, with hyperlinks formatted as
 Markdown in text mode) and `screenshot`, with optional selectors, navigation
-waits, click actions, timeouts, and per-job identity settings (`os`,
+waits, click and typing actions, timeouts, and per-job identity settings (`os`,
 `timezone_id`, `geolocation`, and, with `--allow-private-networks`, `proxy`).
 
 For a comment page, `actions` can expand collapsed replies and load further
@@ -136,6 +136,40 @@ The job timeout bounds all waits. A repeated action with no visible matches
 finishes immediately, so use the job-level `wait_for` when controls load
 later. Clicks can navigate or submit forms. This operates on the current page,
 not separate tabs, and does not collect comments discarded by virtualization.
+
+#### Typing
+
+Besides `click`, an action can enter text, so a job can fill in a search box
+or a form before reading the result. Every action targets the first visible
+element matching its `selector`, waits for it to be ready, and runs once, in
+order:
+
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `fill` | `text` (0-4096 characters), optional `sensitive` | Replaces the field's value in one step; `""` clears it |
+| `type` | `text` (0-4096 characters), optional `delay` (0-1000 ms), optional `sensitive` | Focuses the field and types each character as key events, after any existing value |
+| `press` | `key`, such as `Enter`, `Tab`, `ArrowDown` or `Control+A` | Presses the key in the focused field |
+
+Use `fill` for plain inputs; use `type` when the page reacts to keystrokes,
+such as autocomplete. `sensitive: true` leaves `text` out of the job's status,
+as with a proxy password; the job's result never contains it.
+
+```json
+{
+  "url": "https://example.com/search",
+  "operation": "content",
+  "format": "text",
+  "actions": [
+    {"type": "fill", "selector": "input[name=q]", "text": "camoufox"},
+    {"type": "press", "selector": "input[name=q]", "key": "Enter"}
+  ],
+  "selector": "#results"
+}
+```
+
+`repeat`, `max_clicks`, `after` and an action's `wait_for` apply to clicks
+only. After a `press` or click that navigates, use the job-level `selector` to
+wait for the new page's content.
 
 ### The web page
 

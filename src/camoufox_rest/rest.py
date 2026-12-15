@@ -42,6 +42,16 @@ MAX_URL_LENGTH = 2048
 MAX_SELECTOR_LENGTH = 1024
 MAX_ACTIONS = 20
 MAX_CLICKS = 1000
+MAX_TEXT_LENGTH = 4096
+MAX_KEY_LENGTH = 64
+MAX_TYPE_DELAY_MS = 1000
+ACTION_TYPES = ('click', 'fill', 'type', 'press')
+# The fields each input action needs and allows, besides type and selector.
+INPUT_ACTION_FIELDS = {
+    'fill': ({'text'}, {'text', 'sensitive'}),
+    'type': ({'text'}, {'text', 'delay', 'sensitive'}),
+    'press': ({'key'}, {'key'}),
+}
 NULLABLE_JOB_FIELDS = ('selector', 'wait_for', 'actions', 'os', 'timezone_id', 'geolocation', 'proxy')
 MAX_RESULT_BYTES = 4 * 1024 * 1024
 MAX_ERROR_BYTES = 1024
@@ -167,27 +177,54 @@ def job_schema(max_timeout: float) -> Dict[str, Any]:
             'wait_for': {
                 'type': 'string', 'minLength': 1, 'maxLength': MAX_SELECTOR_LENGTH,
                 'description': (
-                    'Wait for this selector to be visible before performing click actions and/or '
+                    'Wait for this selector to be visible before performing actions and/or '
                     'extracting the result.'
                 ),
             },
             'actions': {
                 'type': 'array', 'minItems': 1, 'maxItems': MAX_ACTIONS,
                 'description': (
-                    'Click actions run after navigation and before extracting the result. Repeated actions '
-                    'are rescanned together until no visible controls remain.'
+                    'Actions run in order after navigation and before extracting the result: `click` a '
+                    'control, `fill` a field with `text`, `type` `text` key by key, or `press` a `key`. '
+                    'Repeated click actions are rescanned together until no visible controls remain.'
                 ),
                 'items': {
                     'type': 'object', 'required': ['type', 'selector'], 'additionalProperties': False,
                     'properties': {
-                        'type': {'type': 'string', 'enum': ['click']},
+                        'type': {'type': 'string', 'enum': list(ACTION_TYPES)},
                         'selector': {
                             'type': 'string', 'minLength': 1, 'maxLength': MAX_SELECTOR_LENGTH,
-                            'description': 'Playwright selector for the control to click.',
+                            'description': 'Playwright selector for the control to act on; the first visible match.',
+                        },
+                        'text': {
+                            'type': 'string', 'minLength': 0, 'maxLength': MAX_TEXT_LENGTH,
+                            'description': (
+                                'Required for `fill` and `type`. `fill` replaces the field\'s value at once '
+                                '(an empty string clears it); `type` focuses the field and types each character '
+                                'as key events, after any existing value.'
+                            ),
+                        },
+                        'delay': {
+                            'type': 'number', 'minimum': 0, 'maximum': MAX_TYPE_DELAY_MS,
+                            'description': '`type` only: milliseconds between key presses (default 0).',
+                        },
+                        'key': {
+                            'type': 'string', 'minLength': 1, 'maxLength': MAX_KEY_LENGTH,
+                            'description': (
+                                'Required for `press`: a Playwright key such as `Enter`, `Tab`, `ArrowDown` '
+                                'or `Control+A`, pressed in the focused field.'
+                            ),
+                            'example': 'Enter',
+                        },
+                        'sensitive': {
+                            'type': 'boolean',
+                            'description': (
+                                '`fill` and `type` only: leave `text` out of the job\'s status, e.g. for a password.'
+                            ),
                         },
                         'repeat': {
                             'type': 'string', 'enum': ['once', 'until_absent'],
-                            'description': 'Click once (default), or repeat while visible controls match.',
+                            'description': 'Click only: click once (default), or repeat while visible controls match.',
                         },
                         'max_clicks': {
                             'type': 'integer', 'minimum': 1, 'maximum': MAX_CLICKS,
@@ -312,6 +349,19 @@ def parse_job(body: Any, max_timeout: float) -> Dict[str, Any]:
     if body.get('full_page') and (body['operation'] != 'screenshot' or 'selector' in body):
         raise InvalidJob('full_page applies only to a screenshot without a selector')
     for action in body.get('actions', []):
+        if action['type'] != 'click':
+            required, allowed = INPUT_ACTION_FIELDS[action['type']]
+            given = set(action) - {'type', 'selector'}
+            if required - given:
+                raise InvalidJob(f"{action['type']} actions require {', '.join(sorted(required - given))}")
+            if given - allowed:
+                raise InvalidJob(
+                    f"{', '.join(sorted(given - allowed))} do(es) not apply to {action['type']} actions"
+                )
+            continue
+        extra = sorted(set(action) & {'text', 'delay', 'key', 'sensitive'})
+        if extra:
+            raise InvalidJob(f"{', '.join(extra)} do(es) not apply to click actions")
         if action.get('repeat', 'once') == 'until_absent':
             if 'max_clicks' not in action or 'after' not in action:
                 raise InvalidJob('repeated click actions require max_clicks and after')
@@ -446,6 +496,11 @@ class Job:
         params = dict(self.params)
         if params['proxy']:
             params['proxy'] = {key: value for key, value in params['proxy'].items() if key != 'password'}
+        if params['actions']:
+            params['actions'] = [
+                {key: value for key, value in action.items() if key != 'text'} if action.get('sensitive') else action
+                for action in params['actions']
+            ]
         return {'id': self.id, **params, 'status': self.status, 'error': self.error}
 
 
@@ -518,7 +573,7 @@ class JobRunner:
             if job.params['selector']:
                 waited += f" and selector {job.params['selector']!r}"
             if job.params['wait_for'] or job.params['actions']:
-                waited += ' and click actions or their readiness conditions'
+                waited += ' and actions or their readiness conditions'
             job.status, job.error = 'failed', f"timed out after {job.params['timeout']:g}s ({waited})"
         except Exception as error:
             job.status, job.error = 'failed', f"{type(error).__name__}: {error}"
@@ -555,6 +610,17 @@ class JobRunner:
             for index, action in enumerate(actions):
                 repeated = action.get('repeat', 'once') == 'until_absent'
                 if not repeated and counts[index]:
+                    continue
+                if action['type'] != 'click':
+                    field = page.locator(f"{action['selector']} >> visible=true").first
+                    if action['type'] == 'fill':
+                        await field.fill(action['text'])
+                    elif action['type'] == 'type':
+                        await field.press_sequentially(action['text'], delay=action.get('delay', 0))
+                    else:
+                        await field.press(action['key'])
+                    counts[index] += 1
+                    clicked = True
                     continue
                 controls = page.locator(f"{action['selector']} >> visible=true")
                 if repeated and not await controls.count():

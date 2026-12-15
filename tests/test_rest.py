@@ -736,6 +736,88 @@ def test_invalid_click_actions_are_rejected(actions):
         rest.parse_job({"url": PUBLIC_URL, "operation": "content", "actions": actions}, 30)
 
 
+@pytest.mark.parametrize("actions", [
+    [{"type": "fill", "selector": "#q"}],
+    [{"type": "type", "selector": "#q"}],
+    [{"type": "press", "selector": "#q"}],
+    [{"type": "press", "selector": "#q", "key": ""}],
+    [{"type": "fill", "selector": "#q", "text": "x", "key": "Enter"}],
+    [{"type": "fill", "selector": "#q", "text": "x", "delay": 10}],
+    [{"type": "type", "selector": "#q", "text": "x", "delay": -1}],
+    [{"type": "type", "selector": "#q", "text": "x", "delay": 5000}],
+    [{"type": "type", "selector": "#q", "text": "x" * (rest.MAX_TEXT_LENGTH + 1)}],
+    [{"type": "fill", "selector": "#q", "text": 5}],
+    [{"type": "fill", "selector": "#q", "text": "x", "repeat": "once"}],
+    [{"type": "type", "selector": "#q", "text": "x", "wait_for": ".done"}],
+    [{"type": "press", "selector": "#q", "key": "Enter", "sensitive": True}],
+    [{"type": "click", "selector": "button", "text": "x"}],
+    [{"type": "hover", "selector": "button"}],
+])
+def test_invalid_input_actions_are_rejected(actions):
+    with pytest.raises(rest.InvalidJob):
+        rest.parse_job({"url": PUBLIC_URL, "operation": "content", "actions": actions}, 30)
+
+
+def test_input_actions_run_in_order_and_sensitive_text_stays_private(monkeypatch):
+    events = []
+
+    class Control:
+        async def click(self):
+            events.append("click")
+
+        async def dispose(self):
+            pass
+
+    class Locator:
+        def __init__(self, selector):
+            self.selector = selector.removesuffix(" >> visible=true")
+            self.first = self
+
+        async def fill(self, text):
+            events.append(("fill", self.selector, text))
+
+        async def press_sequentially(self, text, delay):
+            events.append(("type", self.selector, text, delay))
+
+        async def press(self, key):
+            events.append(("press", self.selector, key))
+
+        async def element_handle(self):
+            return Control()
+
+    monkeypatch.setattr(FakePage, "locator", lambda page, selector: Locator(selector))
+    service, _ = make_service()
+    actions = [
+        {"type": "fill", "selector": "#user", "text": "alice"},
+        {"type": "type", "selector": "#password", "text": "s3cret", "delay": 50, "sensitive": True},
+        {"type": "fill", "selector": "#note", "text": ""},
+        {"type": "press", "selector": "#password", "key": "Tab"},
+        {"type": "type", "selector": "#search", "text": "camoufox"},
+        {"type": "click", "selector": "button[type=submit]"},
+    ]
+    with service:
+        status, job = request(service, "POST", "/jobs", {
+            "url": PUBLIC_URL, "operation": "content", "actions": actions,
+        })
+        assert status == 202
+        finished = wait_finished(service, job["id"])
+        assert finished["status"] == "succeeded"
+    assert events == [
+        ("fill", "#user", "alice"),
+        ("type", "#password", "s3cret", 50),
+        ("fill", "#note", ""),
+        ("press", "#password", "Tab"),
+        ("type", "#search", "camoufox", 0),
+        "click",
+    ]
+    for described in (job, finished):
+        assert "s3cret" not in json.dumps(described)
+        assert described["actions"][1] == {
+            "type": "type", "selector": "#password", "delay": 50, "sensitive": True,
+        }
+        assert described["actions"][0]["text"] == "alice"
+
+
 @pytest.mark.parametrize("sticky, limit", [(True, 5), (False, 1)])
 def test_repeated_click_fails_on_no_progress_or_limit(monkeypatch, sticky, limit):
     class Control:
