@@ -2,6 +2,7 @@ services:
   camoufox-rest:
     build:
       context: .
+    pull_policy: build          # rebuild on every (Portainer Git) redeploy; the image exists only locally
     restart: unless-stopped
     ports:
       - "8000:8000"               # reachable from the LAN; every request still needs the token
