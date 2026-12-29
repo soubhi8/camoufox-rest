@@ -227,8 +227,17 @@ With Compose, which publishes port 8000 on all host interfaces:
 
 ```bash
 export CAMOUFOX_REST_TOKEN=$(openssl rand -hex 16)
-docker compose up --build -d
+docker compose up -d
 ```
+
+### Image and browser updates
+
+`compose.yaml` runs the arm64 image that the `image` workflow publishes to
+GHCR. Each `camoucat` release pins the browser build it was tested with, so
+`uv.lock` decides which browser the image gets. Every day the workflow looks for
+a new stable `camoucat`; when there is one, or when `main` changes, it runs the
+unit and browser tests, publishes the image and commits its tag to
+`compose.yaml`. A GitOps deployment, such as a Portainer Git stack, then pulls it.
 
 ## Security model
 

@@ -1,0 +1,89 @@
+name: image
+
+# Builds the arm64 image and commits its tag to compose.yaml, which makes
+# Portainer pull and redeploy it. Daily, it first looks for a new stable camoucat;
+# each release pins the browser build it was tested with, so uv.lock decides the
+# browser too. Nothing is published or committed unless all tests pass.
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, pyproject.toml, uv.lock, "src/**", "tests/**", .github/workflows/image.yml]
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: image
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.lock.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - id: lock
+        run: |
+          uv lock --upgrade-package camoucat
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && git diff --quiet uv.lock; then
+            echo "camoucat is up to date"
+            exit 0
+          fi
+          version=$(grep -A1 '^name = "camoucat"$' uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          echo "tag=$version-$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      # Uploaded before any code of a new release runs.
+      - if: steps.lock.outputs.tag
+        uses: actions/upload-artifact@v4
+        with:
+          name: uv-lock
+          path: uv.lock
+      - if: steps.lock.outputs.tag
+        run: |
+          uv sync --locked --extra test
+          sudo .venv/bin/playwright install-deps firefox
+          uv run --locked --extra test python -m camoucat fetch
+          uv run --locked --extra test pytest
+          uv run --locked --extra test pytest -m integration
+
+  # Separate, so the tests of a new release never run with a token that can write.
+  publish:
+    needs: test
+    if: needs.test.outputs.tag
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ needs.test.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: uv-lock
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE:$TAG" .
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+          sed -i "s|^    image: .*|    image: $IMAGE:$TAG|" compose.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Deploy image $TAG" compose.yaml uv.lock
+          gh auth setup-git
+          git push origin HEAD:main

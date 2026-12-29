@@ -45,10 +45,10 @@ async def test_rest_gateway_blocks_browser_private_egress(monkeypatch):
                     body = f'<img src="{private_url}">'.encode()
                 elif path == b"/websocket":
                     body = (
-                        f"<script>const ws = new WebSocket("
+                        f"<body><script>const ws = new WebSocket("
                         f"'ws://127.0.0.1:{private_port}/socket');"
-                        "ws.onerror = () => window.wsResult = 'error';"
-                        "ws.onopen = () => window.wsResult = 'open';</script>"
+                        "ws.onerror = () => document.body.dataset.ws = 'error';"
+                        "ws.onopen = () => document.body.dataset.ws = 'open';</script>"
                     ).encode()
                 else:
                     body = b"<title>Public control</title>"
@@ -113,10 +113,11 @@ async def test_rest_gateway_blocks_browser_private_egress(monkeypatch):
                             "document.querySelector('img').complete"
                         )
                     elif path == "/websocket":
+                        # Through the DOM: page globals are invisible to evaluate().
                         await page.wait_for_function(
-                            "window.wsResult !== undefined", timeout=5000
+                            "document.body.dataset.ws !== undefined", timeout=5000
                         )
-                        assert await page.evaluate("window.wsResult") == "error"
+                        assert await page.evaluate("document.body.dataset.ws") == "error"
                     assert "127.0.0.1" in requested_hosts[before:]
                     await asyncio.sleep(0.1)
                     assert not private_connections
