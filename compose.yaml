@@ -1,7 +1,7 @@
 services:
   camoufox-rest:
     # Built by .github/workflows/image.yml, which commits each new tag here.
-    image: ghcr.io/soubhi8/camoufox-rest:latest
+    image: ghcr.io/soubhi8/camoufox-rest:0.5.12-1
     restart: unless-stopped
     ports:
       - "8000:8000"               # reachable from the LAN; every request still needs the token
